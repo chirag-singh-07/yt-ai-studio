@@ -27,13 +27,14 @@ interface ScriptRecord {
 
 export default function ScriptStudioPage() {
   const [topicId, setTopicId] = useState("");
+  const [topicQuery, setTopicQuery] = useState("");
   const [scripts, setScripts] = useState<ScriptRecord[]>([]);
   const [selected, setSelected] = useState<ScriptRecord | null>(null);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function loadScripts() {
-    const response = await fetch(`/api/scripts${topicId ? `?topicId=${encodeURIComponent(topicId)}` : ""}`);
+  async function loadScripts(filterTopicId = topicId) {
+    const response = await fetch(`/api/scripts${filterTopicId ? `?topicId=${encodeURIComponent(filterTopicId)}` : ""}`);
     const payload = await response.json();
     if (response.ok) setScripts(payload.scripts ?? []);
   }
@@ -42,29 +43,36 @@ export default function ScriptStudioPage() {
     void loadScripts();
   }, []);
 
-  async function generate(event: FormEvent) {
-    event.preventDefault();
-    if (!topicId.trim()) {
-      setStatus("Enter a topic ID.");
+  async function generate(useAISelection = false, event?: FormEvent) {
+    event?.preventDefault();
+    if (useAISelection ? !topicQuery.trim() : !topicId.trim()) {
+      setStatus(useAISelection ? "Describe the kind of topic you want." : "Enter a topic ID.");
       return;
     }
 
     setLoading(true);
     setStatus("");
-    const response = await fetch("/api/scripts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topicId: topicId.trim() }),
-    });
-    const payload = await response.json();
-    if (response.ok) {
-      setStatus(`Generated ${payload.script.estimatedSeconds}-second script. Manual review is required.`);
-      await loadScripts();
+    try {
+      const response = await fetch("/api/scripts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(useAISelection
+          ? { topicQuery: topicQuery.trim() }
+          : { topicId: topicId.trim() }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Script generation failed.");
+      setStatus(
+        `${useAISelection ? `AI selected “${payload.script.topic.title}”. ` : ""}` +
+        `Generated ${payload.script.estimatedSeconds}-second script. Manual review is required.`,
+      );
+      await loadScripts(payload.script.topic.id);
       setSelected(payload.script);
-    } else {
-      setStatus(payload.error ?? "Script generation failed.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Script generation failed.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   async function save() {
@@ -134,10 +142,23 @@ export default function ScriptStudioPage() {
         <div><p className="eyebrow">Narration workflow</p><h1>Script Studio</h1></div>
       </header>
       <section className="script-layout">
-        <form className="form-panel" onSubmit={generate}>
+        <form className="form-panel" onSubmit={(event) => void generate(false, event)}>
           <label htmlFor="topic-id">Topic ID</label>
           <input id="topic-id" value={topicId} onChange={(event) => setTopicId(event.target.value)} placeholder="Topic database ID" />
           <button className="primary-button" disabled={loading}>{loading ? "Working..." : "Generate script"}</button>
+          <div className="form-divider"><span>or let AI choose</span></div>
+          <label htmlFor="topic-query">What kind of topic should the AI look for?</label>
+          <input
+            id="topic-query"
+            value={topicQuery}
+            onChange={(event) => setTopicQuery(event.target.value)}
+            placeholder="e.g. surprising facts about space"
+            maxLength={500}
+          />
+          <p className="form-help">Pending topic titles and summaries are sent to NVIDIA for matching. The selected topic is scripted with the text-generation model.</p>
+          <button className="secondary-button" type="button" disabled={loading} onClick={() => void generate(true)}>
+            {loading ? "Working..." : "Find topic & generate script"}
+          </button>
           {status ? <p className="form-status">{status}</p> : null}
         </form>
 

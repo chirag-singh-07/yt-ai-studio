@@ -1,3 +1,5 @@
+import { getTopicRerankerStatus } from "@/lib/topic-reranker";
+
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -11,5 +13,6 @@ export async function GET() {
       configured: Boolean(provider && process.env.AI_API_KEY && model),
       keyStored: Boolean(process.env.AI_API_KEY),
     },
+    reranker: getTopicRerankerStatus(),
   });
 }
