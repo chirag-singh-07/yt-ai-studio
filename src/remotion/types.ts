@@ -1,3 +1,5 @@
+export const DEFAULT_SOUNDTRACK_VOLUME = 0.62;
+
 export type TextAnimation =
   | "FADE_IN"
   | "SLIDE_UP"
@@ -28,6 +30,8 @@ export interface ShortsProps {
   primaryColor: string;
   fontWeight: number;
   lineSpacing: number;
+  presentation?: "typewriter" | "scenes";
+  music?: { src: string; bundled?: boolean; volume: number };
 }
 
 export const shortsSchema = z.object({
@@ -57,6 +61,8 @@ export const shortsSchema = z.object({
   primaryColor: z.string(),
   fontWeight: z.number(),
   lineSpacing: z.number(),
+  presentation: z.enum(["typewriter", "scenes"]).optional(),
+  music: z.object({ src: z.string(), bundled: z.boolean().optional(), volume: z.number().min(0).max(1) }).optional(),
 });
 import { z } from "zod";
 

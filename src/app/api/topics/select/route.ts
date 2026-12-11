@@ -2,8 +2,6 @@ import { Prisma } from "@prisma/client";
 import { getPrisma } from "@/lib/prisma";
 import { selectNextTopic } from "@/lib/topic-selector";
 
-export const dynamic = "force-dynamic";
-
 export async function POST() {
   const prisma = getPrisma();
   if (!prisma) return Response.json({ error: "PostgreSQL is not configured." }, { status: 503 });

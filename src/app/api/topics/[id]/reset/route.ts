@@ -1,8 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { getPrisma } from "@/lib/prisma";
 
-export const dynamic = "force-dynamic";
-
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const prisma = getPrisma();

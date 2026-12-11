@@ -1,0 +1,20 @@
+[Unit]
+Description=Shorts Studio web app
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ytstudio
+Group=ytstudio
+WorkingDirectory=/srv/yt-ai-studio/current
+EnvironmentFile=/srv/yt-ai-studio/shared/studio.env
+Environment=NODE_ENV=production
+Environment=PATH=/opt/yt-ai-studio-node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port ${PORT}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

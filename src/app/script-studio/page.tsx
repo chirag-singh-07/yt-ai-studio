@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+import { editorialStyles, isEditorialStyle, type EditorialStyle } from "@/lib/shorts-editorial";
 
 interface ScriptScene {
   id: string;
@@ -25,22 +26,32 @@ interface ScriptRecord {
   scenes: ScriptScene[];
 }
 
+async function fetchScripts(filterTopicId = "", signal?: AbortSignal) {
+  const response = await fetch(`/api/scripts${filterTopicId ? `?topicId=${encodeURIComponent(filterTopicId)}` : ""}`, { signal });
+  if (!response.ok) throw new Error("Saved scripts could not be loaded.");
+  const data = await response.json() as { scripts: ScriptRecord[] };
+  return data.scripts;
+}
+
 export default function ScriptStudioPage() {
   const [topicId, setTopicId] = useState("");
   const [topicQuery, setTopicQuery] = useState("");
+  const [style, setStyle] = useState<EditorialStyle | "auto">("auto");
   const [scripts, setScripts] = useState<ScriptRecord[]>([]);
   const [selected, setSelected] = useState<ScriptRecord | null>(null);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function loadScripts(filterTopicId = topicId) {
-    const response = await fetch(`/api/scripts${filterTopicId ? `?topicId=${encodeURIComponent(filterTopicId)}` : ""}`);
-    const payload = await response.json();
-    if (response.ok) setScripts(payload.scripts ?? []);
+    setScripts(await fetchScripts(filterTopicId));
   }
 
   useEffect(() => {
-    void loadScripts();
+    const controller = new AbortController();
+    void fetchScripts("", controller.signal).then(setScripts).catch(() => {
+      if (!controller.signal.aborted) setStatus("Saved scripts could not be loaded.");
+    });
+    return () => controller.abort();
   }, []);
 
   async function generate(useAISelection = false, event?: FormEvent) {
@@ -56,9 +67,10 @@ export default function ScriptStudioPage() {
       const response = await fetch("/api/scripts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(useAISelection
-          ? { topicQuery: topicQuery.trim() }
-          : { topicId: topicId.trim() }),
+        body: JSON.stringify({
+          ...(useAISelection ? { topicQuery: topicQuery.trim() } : { topicId: topicId.trim() }),
+          style: style === "auto" ? undefined : style,
+        }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error ?? "Script generation failed.");
@@ -143,6 +155,13 @@ export default function ScriptStudioPage() {
       </header>
       <section className="script-layout">
         <form className="form-panel" onSubmit={(event) => void generate(false, event)}>
+          <label htmlFor="editorial-style">Writing style</label>
+          <select id="editorial-style" value={style} onChange={(event) => {
+            setStyle(isEditorialStyle(event.target.value) ? event.target.value : "auto");
+          }}>
+            <option value="auto">Match topic automatically</option>
+            {Object.entries(editorialStyles).map(([id, item]) => <option key={id} value={id}>{item.label}</option>)}
+          </select>
           <label htmlFor="topic-id">Topic ID</label>
           <input id="topic-id" value={topicId} onChange={(event) => setTopicId(event.target.value)} placeholder="Topic database ID" />
           <button className="primary-button" disabled={loading}>{loading ? "Working..." : "Generate script"}</button>
@@ -152,7 +171,7 @@ export default function ScriptStudioPage() {
             id="topic-query"
             value={topicQuery}
             onChange={(event) => setTopicQuery(event.target.value)}
-            placeholder="e.g. surprising facts about space"
+            placeholder="e.g. building discipline on difficult days"
             maxLength={500}
           />
           <p className="form-help">Pending topic titles and summaries are sent to NVIDIA for matching. The selected topic is scripted with the text-generation model.</p>
@@ -199,7 +218,7 @@ export default function ScriptStudioPage() {
               </div>
             </>
           ) : (
-            <div className="script-empty"><strong>No script selected</strong><p>Enter a topic ID to generate a 30–50 second script. Scripts require manual review before rendering.</p></div>
+            <div className="script-empty"><strong>No script selected</strong><p>Choose a writing style and a topic. Review the draft before rendering.</p></div>
           )}
         </div>
       </section>

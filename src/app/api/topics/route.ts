@@ -2,8 +2,6 @@ import { getPrisma } from "@/lib/prisma";
 import { Prisma, TopicPriority } from "@prisma/client";
 import { MAX_TOPIC_TITLE_LENGTH, topicFingerprint } from "@/lib/topic-import";
 
-export const dynamic = "force-dynamic";
-
 function isTopicPriority(value: string): value is TopicPriority {
   return value === TopicPriority.LOW || value === TopicPriority.MEDIUM || value === TopicPriority.HIGH;
 }

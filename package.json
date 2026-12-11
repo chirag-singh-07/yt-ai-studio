@@ -11,7 +11,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "remotion:preview": "remotion preview src/remotion/index.tsx",
-    "video:worker": "node workers/render-worker.mjs"
+    "video:worker": "node workers/render-worker.mjs",
+    "automation:worker": "node workers/automation-worker.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

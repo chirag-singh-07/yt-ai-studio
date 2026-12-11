@@ -1,4 +1,7 @@
 import { generateStructuredJSON } from "@/lib/ai-provider";
+import {
+  editorialStyles, inferEditorialStyle, MIN_SHORT_SECONDS, MAX_SHORT_SECONDS, type EditorialStyle,
+} from "@/lib/shorts-editorial";
 
 export interface ScriptSceneInput {
   text: string;
@@ -54,10 +57,10 @@ function clamp(value: number, minimum: number, maximum: number) {
 }
 
 export function validateScriptDuration(script: GeneratedScript) {
-  if (script.estimatedSeconds < 30 || script.estimatedSeconds > 50) {
+  if (!Number.isFinite(script.estimatedSeconds) || script.estimatedSeconds < MIN_SHORT_SECONDS || script.estimatedSeconds > MAX_SHORT_SECONDS) {
     return {
       valid: false,
-      reason: `Estimated duration ${script.estimatedSeconds}s is outside the 30–50 second range.`,
+      reason: `Estimated duration ${script.estimatedSeconds}s is outside the ${MIN_SHORT_SECONDS}–${MAX_SHORT_SECONDS} second range.`,
     };
   }
 
@@ -80,20 +83,30 @@ export async function generateScript(input: {
   topic: string;
   category: string;
   summary: string;
+  style?: EditorialStyle;
+  unattended?: boolean;
+  signal?: AbortSignal;
 }) {
+  const style = input.style ?? inferEditorialStyle(input.category, input.topic);
+  const quote = style !== "general";
+  const direction = quote
+    ? `Write one original, self-contained quote in about 30–42 words. ${editorialStyles[style].direction}
+Write the scenes as 5–9 consecutive phrases that combine verbatim into that quote. Each scene must contain actual on-screen words, without camera directions or descriptions of images. The quote should read naturally as one paragraph. Use no author attribution, borrowed lyrics, or recognizable quotations.
+Mirror the quote in the narration. Provide a separate engagement question and keep it out of the on-screen quote.`
+    : "Target approximately 40 seconds. Write each scene as a consecutive phrase of the actual on-screen explanation, with no camera directions or image labels.";
   const payload = await generateStructuredJSON<ScriptPayload>(`
-Create a factual YouTube Shorts script for this topic:
+Create a ${quote ? editorialStyles[style].label.toLowerCase() : "factual"} YouTube Shorts script for this topic:
 Topic: ${input.topic}
 Category: ${input.category}
 User-provided context (not independently verified): ${input.summary || "None"}
 
-Target approximately 40 seconds at a natural narration pace. Final duration must be 30 to 50 seconds.
+${direction}
 Return exactly valid JSON with:
 - videoTopic
 - titleIdeas (exactly 3 concise curiosity-driven options)
 - hook (1-2 sentences, 0-3 second opening, no greetings)
 - narration (complete script body)
-- scenes (5-9 short readable objects with text, emphasizedWords, and animation)
+- scenes (5-9 consecutive captions with text, emphasizedWords, and animation)
 - finalReveal (satisfying conclusion)
 - engagementQuestion (topic-specific question ending with "?")
 - uncertainClaims (array of claims that should be manually checked)
@@ -101,8 +114,10 @@ Return exactly valid JSON with:
 The supplied topic and context have not been independently fact-checked. Use only broadly established knowledge.
 Avoid unsupported statistics, specific historical dates, quotations, precise scientific claims, or causal explanations.
 Put uncertain or specific factual claims in uncertainClaims. Do not claim that you verified facts or sources.
-Keep the narration concise. The script must be manually approved before rendering.
-`);
+Keep the narration concise. ${input.unattended
+    ? "This script may be rendered automatically. Omit doubtful claims and flag any unresolved factual uncertainty."
+    : "The script must be manually approved before rendering."}
+`, input.signal);
 
   if (!Array.isArray(payload.scenes) || payload.scenes.length < 4) {
     throw new Error("AI provider did not return a valid scene breakdown.");
@@ -126,7 +141,10 @@ Keep the narration concise. The script must be manually approved before renderin
     payload.finalReveal,
     payload.engagementQuestion,
   ].join(" ");
-  const estimatedSeconds = clamp(Math.round(words(narrationText).length / 2.5), 30, 50);
+  const captionText = cleanScenes.map((scene) => scene.text).join(" ");
+  const estimatedSeconds = quote
+    ? clamp(Math.round(Array.from(captionText).length / 11 + 1.5), MIN_SHORT_SECONDS, 25)
+    : clamp(Math.round(words(narrationText).length / 2.5), 30, MAX_SHORT_SECONDS);
 
   const script: GeneratedScript = {
     videoTopic: String(payload.videoTopic ?? input.topic),

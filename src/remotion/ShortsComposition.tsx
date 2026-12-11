@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Html5Audio, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { ShortsProps, ShortsScene } from "./types";
 
 function sceneContainer(scene: ShortsScene, progress: number) {
@@ -26,6 +26,9 @@ function sceneContainer(scene: ShortsScene, progress: number) {
 }
 
 function emphasizedText(scene: ShortsScene, frameInScene: number, fps: number) {
+  if (scene.animation === "TYPEWRITER") {
+    return Array.from(scene.text).slice(0, Math.floor(frameInScene * 16 / fps) + 1).join("");
+  }
   const words = scene.text.split(/\s+/);
   if (scene.animation === "WORD_BY_WORD" || scene.animation === "CHARACTER_BY_CHARACTER") {
     const visibleWords = scene.animation === "CHARACTER_BY_CHARACTER"
@@ -71,18 +74,38 @@ function emphasizedText(scene: ShortsScene, frameInScene: number, fps: number) {
   );
 }
 
+function QuoteTypewriter({ scenes }: { scenes: ShortsScene[] }) {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const quote = scenes.map(({ text }) => text.trim()).filter(Boolean).join(" ");
+  const characters = Array.from(quote);
+  const hold = Math.round(fps * 1.1);
+  const finish = Math.max(1, durationInFrames - hold - 1);
+  const visible = Math.min(characters.length, Math.floor(frame * characters.length / finish) + 1);
+
+  return (
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", boxSizing: "border-box", padding: "0 68px 90px" }}>
+      <div style={{
+        width: "100%", textAlign: "center", fontFamily: "Arial, Helvetica, sans-serif",
+        fontSize: quote.length > 370 ? 42 : 49, fontWeight: 500, fontStyle: "italic",
+        lineHeight: 1.34, whiteSpace: "pre-wrap", overflowWrap: "break-word",
+      }}>
+        {characters.slice(0, visible).join("")}
+        <span style={{ visibility: "hidden" }}>{characters.slice(visible).join("")}</span>
+      </div>
+    </AbsoluteFill>
+  );
+}
+
 export function ShortsComposition(props: ShortsProps) {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { durationInFrames, fps } = useVideoConfig();
   const time = frame / fps;
   const scene = props.scenes.find((item) => time >= item.startTime && time < item.endTime);
-
-  if (!scene) return <AbsoluteFill style={{ backgroundColor: props.backgroundColor }} />;
-
-  const sceneFrame = (time - scene.startTime) * fps;
-  const progress = sceneFrame / Math.max(1, (scene.endTime - scene.startTime) * fps);
-  const motion = sceneContainer(scene, progress);
-  const fontSize = scene.fontSize ?? 78;
+  const sceneFrame = scene ? (time - scene.startTime) * fps : 0;
+  const motion = scene ? sceneContainer(scene, sceneFrame / Math.max(1, (scene.endTime - scene.startTime) * fps)) : null;
+  const fadeIn = Math.min(1, frame / Math.max(1, fps * .2));
+  const fadeOut = Math.max(0, Math.min(1, (durationInFrames - 1 - frame) / Math.max(1, fps * .75)));
 
   return (
     <AbsoluteFill
@@ -96,7 +119,12 @@ export function ShortsComposition(props: ShortsProps) {
       }}
     >
       {props.backgroundImage ? <AbsoluteFill style={{ background: "rgba(0,0,0,.28)" }} /> : null}
-      <AbsoluteFill
+      {props.music && <Html5Audio
+        src={props.music.bundled ? staticFile(props.music.src) : props.music.src}
+        volume={props.music.volume * fadeIn * fadeOut}
+        loop
+      />}
+      {props.presentation === "typewriter" ? <QuoteTypewriter scenes={props.scenes} /> : scene && motion && <AbsoluteFill
         style={{
           ...motion.position,
           display: "flex",
@@ -111,7 +139,7 @@ export function ShortsComposition(props: ShortsProps) {
           style={{
             maxWidth: 920,
             textAlign: scene.textAlign ?? "center",
-            fontSize,
+            fontSize: scene.fontSize ?? 78,
             fontWeight: props.fontWeight,
             lineHeight: props.lineSpacing,
             letterSpacing: -2,
@@ -123,7 +151,7 @@ export function ShortsComposition(props: ShortsProps) {
         >
           {emphasizedText(scene, sceneFrame, fps)}
         </div>
-      </AbsoluteFill>
+      </AbsoluteFill>}
     </AbsoluteFill>
   );
 }

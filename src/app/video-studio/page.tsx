@@ -2,8 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { Music2 } from "lucide-react";
 import { ShortsComposition } from "@/remotion/ShortsComposition";
-import { shortsSchema } from "@/remotion/types";
+import { DEFAULT_SOUNDTRACK_VOLUME, shortsSchema, type ShortsProps } from "@/remotion/types";
 
 const Player = dynamic(
   () => import("@remotion/player").then((module) => module.Player),
@@ -21,8 +22,17 @@ interface PreviewScene {
 interface PreviewScript {
   id: string;
   estimatedSeconds: number;
+  status: string;
   topic: { title: string; category: string };
   scenes: PreviewScene[];
+  video?: { metadata: UploadMetadata | null } | null;
+}
+
+interface UploadMetadata {
+  title: string;
+  description: string;
+  hashtags: string[];
+  tags: string[];
 }
 
 export default function VideoStudioPage() {
@@ -32,16 +42,30 @@ export default function VideoStudioPage() {
   const [backgroundColor, setBackgroundColor] = useState("#000000");
   const [status, setStatus] = useState("");
   const [renderJobId, setRenderJobId] = useState("");
+  const [rendering, setRendering] = useState(false);
+  const [presentation, setPresentation] = useState<"typewriter" | "scenes">("typewriter");
+  const [tracks, setTracks] = useState<string[]>([]);
+  const [track, setTrack] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    void fetch("/api/scripts")
-      .then((response) => response.json())
-      .then((payload) => setScripts(payload.scripts ?? []));
+    const controller = new AbortController();
+    void Promise.all([fetch("/api/scripts", { signal: controller.signal }), fetch("/api/music", { signal: controller.signal })])
+      .then(async ([scriptResponse, musicResponse]) => {
+        if (scriptResponse.ok) setScripts((await scriptResponse.json()).scripts ?? []);
+        if (musicResponse.ok) setTracks((await musicResponse.json()).tracks ?? []);
+        else setStatus("Could not read the soundtrack folder.");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus("Could not load Video Studio.");
+      });
+    return () => controller.abort();
   }, []);
 
   function selectScript(script: PreviewScript) {
     setSelected(script);
     setScriptId(script.id);
+    setRenderJobId("");
+    setStatus("");
   }
 
   async function startRender() {
@@ -49,18 +73,26 @@ export default function VideoStudioPage() {
       setStatus("Select a script first.");
       return;
     }
-    setStatus("Starting real render...");
-    const response = await fetch("/api/video-renders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scriptId, backgroundColor }),
-    });
-    const payload = await response.json();
-    if (response.ok) {
+    setRendering(true);
+    setStatus("Preparing metadata and starting the render…");
+    try {
+      const response = await fetch("/api/video-renders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scriptId, backgroundColor, presentation, musicTrack: track }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Could not start render.");
       setRenderJobId(payload.renderJobId);
-      setStatus(`Render queued: ${payload.renderJobId}`);
-    } else {
-      setStatus(payload.error ?? "Could not start render.");
+      setSelected((previous) => previous?.id === scriptId ? { ...previous, video: { metadata: payload.metadata } } : previous);
+      setScripts((previous) => previous.map((script) => script.id === scriptId
+        ? { ...script, video: { metadata: payload.metadata } }
+        : script));
+      setStatus("Render queued.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not start render.");
+    } finally {
+      setRendering(false);
     }
   }
 
@@ -75,17 +107,21 @@ export default function VideoStudioPage() {
     );
   }
 
-  const playerProps = selected ? {
+  const music = track === undefined ? tracks[0] ?? null : track;
+  const metadata = selected?.video?.metadata;
+  const playerProps: ShortsProps | null = selected ? {
     durationSeconds: selected.estimatedSeconds,
     backgroundColor,
     primaryColor: "#FFFFFF",
     fontWeight: 800,
     lineSpacing: 1.12,
+    presentation,
+    music: music ? { src: `/api/music/${encodeURIComponent(music)}`, volume: DEFAULT_SOUNDTRACK_VOLUME } : undefined,
     scenes: selected.scenes.map((scene) => ({
       text: scene.text,
       startTime: scene.startTime,
       endTime: scene.endTime,
-      animation: scene.animation,
+      animation: scene.animation as ShortsProps["scenes"][number]["animation"],
       emphasizedWords: scene.config?.emphasizedWords ?? [],
       position: "CENTER",
     })),
@@ -98,14 +134,26 @@ export default function VideoStudioPage() {
       </header>
       <section className="video-layout">
         <aside className="video-controls">
+          <label htmlFor="presentation">Text animation</label>
+          <select id="presentation" value={presentation} onChange={(event) => setPresentation(event.target.value === "scenes" ? "scenes" : "typewriter")}>
+            <option value="typewriter">Italic typewriter</option>
+            <option value="scenes">Individual scenes</option>
+          </select>
           <label htmlFor="background">Background color</label>
           <input id="background" type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} />
+          <label htmlFor="soundtrack" className="video-field-label"><Music2 size={14} /> Soundtrack</label>
+          <select id="soundtrack" value={music ?? ""} onChange={(event) => setTrack(event.target.value || null)}>
+            <option value="">No music</option>
+            {tracks.map((name) => <option value={name} key={name}>{name.replaceAll("_", " ")}</option>)}
+          </select>
+          {!tracks.length && <p className="form-help">Audio files in assets/music appear here.</p>}
           <label>Available scripts</label>
           <div className="script-selector">
             {scripts.map((script) => (
               <button
                 className={selected?.id === script.id ? "selected" : ""}
                 key={script.id}
+                disabled={rendering}
                 onClick={() => selectScript(script)}
               >
                 <span>{script.topic.title}</span><strong>{script.estimatedSeconds}s</strong>
@@ -114,11 +162,14 @@ export default function VideoStudioPage() {
           </div>
           {selected ? (
             <div className="render-actions">
-              <button className="primary-button" onClick={startRender}>Render MP4</button>
+              <button className="primary-button" onClick={startRender} disabled={rendering || selected.status !== "SCRIPT_READY" || Boolean(selected.video)}>
+                {rendering ? "Preparing…" : "Render MP4"}
+              </button>
               {renderJobId ? <button className="secondary-button" onClick={checkStatus}>Check status</button> : null}
             </div>
           ) : null}
-          {status ? <p className="form-status">{status}</p> : null}
+          {selected && selected.status !== "SCRIPT_READY" && !selected.video && <p className="form-help">Approve the script first.</p>}
+          {status ? <p className="form-status" role="status">{status}</p> : null}
         </aside>
 
         <div className="video-preview">
@@ -127,7 +178,7 @@ export default function VideoStudioPage() {
               component={ShortsComposition as never}
               schema={shortsSchema}
               inputProps={playerProps}
-              durationInFrames={selected!.estimatedSeconds * 30}
+              durationInFrames={playerProps.durationSeconds * 30}
               fps={30}
               compositionWidth={1080}
               compositionHeight={1920}
@@ -139,6 +190,17 @@ export default function VideoStudioPage() {
           )}
         </div>
       </section>
+      {metadata && (
+        <section className="dashboard-panel video-metadata" aria-labelledby="metadata-title">
+          <div className="dashboard-panel-heading"><h2 id="metadata-title">YouTube metadata</h2></div>
+          <dl>
+            <div><dt>Title</dt><dd>{metadata.title}</dd></div>
+            <div><dt>Description</dt><dd>{metadata.description}</dd></div>
+            <div><dt>Hashtags</dt><dd>{metadata.hashtags.join(" ")}</dd></div>
+            <div><dt>Tags</dt><dd>{metadata.tags.join(", ")}</dd></div>
+          </dl>
+        </section>
+      )}
     </main>
   );
 }

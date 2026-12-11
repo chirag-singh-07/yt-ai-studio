@@ -1,5 +1,3 @@
-export const dynamic = "force-dynamic";
-
 export async function GET() {
   const databaseConfigured = Boolean(process.env.DATABASE_URL);
   const redisConfigured = Boolean(process.env.REDIS_URL);

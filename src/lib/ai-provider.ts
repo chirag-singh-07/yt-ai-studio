@@ -27,17 +27,18 @@ export function getAIProviderConfig(): AIProviderConfig | null {
 
 export async function generateStructuredJSON<T>(
   prompt: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const config = getAIProviderConfig();
   if (!config) {
     throw new Error("AI provider is not configured. Set AI_PROVIDER, AI_API_KEY, and AI_MODEL.");
   }
 
-  let response: Response;
-
   const baseUrl = config.baseUrl ?? "https://api.openai.com/v1";
-  response = await fetch(`${baseUrl}/chat/completions`, {
+  const nemotronLightning = config.name === "nvidia" && config.model === "nvidia/nemotron-3.5-lightning-30b-a3b";
+  const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
+    signal,
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
       "Content-Type": "application/json",
@@ -45,7 +46,12 @@ export async function generateStructuredJSON<T>(
     body: JSON.stringify({
       model: config.model,
       temperature: 0.4,
+      stream: false,
       response_format: { type: "json_object" },
+      ...(nemotronLightning && {
+        max_tokens: 2048,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
       messages: [
         { role: "system", content: "Return only valid JSON. Do not invent sources or claims." },
         { role: "user", content: prompt },

@@ -1,8 +1,6 @@
 import { getPrisma } from "@/lib/prisma";
 import fs from "fs";
 
-export const dynamic = "force-dynamic";
-
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
@@ -14,7 +12,7 @@ export async function GET(
   try {
     const renderJob = await prisma.renderJob.findUnique({
       where: { id },
-      include: { video: true },
+      include: { video: { include: { metadata: true } } },
     });
     if (!renderJob) return Response.json({ error: "Render job not found." }, { status: 404 });
 

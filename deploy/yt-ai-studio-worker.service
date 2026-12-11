@@ -1,0 +1,20 @@
+[Unit]
+Description=Shorts Studio scheduler and YouTube upload worker
+Wants=network-online.target yt-ai-studio.service
+After=network-online.target yt-ai-studio.service
+
+[Service]
+User=ytstudio
+Group=ytstudio
+WorkingDirectory=/srv/yt-ai-studio/current
+EnvironmentFile=/srv/yt-ai-studio/shared/studio.env
+Environment=NODE_ENV=production
+Environment=PATH=/opt/yt-ai-studio-node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node workers/automation-worker.mjs
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

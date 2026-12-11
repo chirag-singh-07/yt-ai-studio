@@ -1,10 +1,10 @@
 import { getPrisma } from "@/lib/prisma";
 import { generateScript } from "@/lib/script-engine";
+import { saveGeneratedScript } from "@/lib/save-generated-script";
 import { availableTopicWhere } from "@/lib/topic-selector";
 import { rerankTopics } from "@/lib/topic-reranker";
+import { isEditorialStyle } from "@/lib/shorts-editorial";
 import type { Topic } from "@prisma/client";
-
-export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const prisma = getPrisma();
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   try {
     const scripts = await prisma.contentScript.findMany({
       where: topicId ? { topicId } : undefined,
-      include: { topic: true, scenes: { orderBy: { position: "asc" } } },
+      include: { topic: true, scenes: { orderBy: { position: "asc" } }, video: { select: { metadata: true } } },
       orderBy: { createdAt: "desc" },
       take: 100,
     });
@@ -41,7 +41,11 @@ export async function POST(request: Request) {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return Response.json({ error: "Request body must be an object." }, { status: 400 });
   }
-  const topicInput = body as { topicId?: unknown; topicQuery?: unknown };
+  const topicInput = body as { topicId?: unknown; topicQuery?: unknown; style?: unknown };
+  if (topicInput.style !== undefined && !isEditorialStyle(topicInput.style)) {
+    return Response.json({ error: "Choose a valid writing style." }, { status: 400 });
+  }
+  const style = topicInput.style;
 
   const topicId = typeof topicInput.topicId === "string" ? topicInput.topicId.trim() : "";
   const topicQuery = typeof topicInput.topicQuery === "string" ? topicInput.topicQuery.trim() : "";
@@ -101,61 +105,12 @@ export async function POST(request: Request) {
       topic: topic.title,
       category: topic.category,
       summary: topic.summary ?? "",
+      style,
     });
 
-    const sceneCount = script.scenes.length;
-    const totalWeight = script.scenes.reduce(
-      (sum, scene) => sum + Math.max(1, scene.text.split(/\s+/).length),
-      0,
+    const created = await prisma.$transaction((transaction) =>
+      saveGeneratedScript(transaction, topic.id, script, "REVIEW")
     );
-    let cursor = 0;
-    const sceneRecords = script.scenes.map((scene, index) => {
-      const weight = Math.max(1, scene.text.split(/\s+/).length);
-      const startTime = cursor;
-      const remaining = sceneCount - index - 1;
-      const endTime = remaining === 0
-        ? script.estimatedSeconds
-        : cursor + (script.estimatedSeconds * weight / totalWeight);
-      cursor = endTime;
-      return {
-        position: index + 1,
-        text: scene.text,
-        startTime: Number(startTime.toFixed(2)),
-        endTime: Number(endTime.toFixed(2)),
-        animation: scene.animation ?? "FADE_IN",
-        config: { emphasizedWords: scene.emphasizedWords ?? [] },
-      };
-    });
-
-    const created = await prisma.contentScript.create({
-      data: {
-        topicId: topic.id,
-        hook: script.hook,
-        narration: [
-          script.narration,
-          script.finalReveal,
-          script.engagementQuestion,
-        ].filter(Boolean).join("\n"),
-        finalReveal: script.finalReveal,
-        engagementQ: script.engagementQuestion,
-        estimatedSeconds: script.estimatedSeconds,
-        uncertainClaims: script.uncertainClaims,
-        status: "REVIEW",
-        scenes: { create: sceneRecords },
-      },
-      include: { topic: true, scenes: { orderBy: { position: "asc" } } },
-    });
-
-    await prisma.topic.update?.({
-      where: { id: topic.id },
-      data: {
-        status: "REVIEW",
-        libraryStatus: "SCRIPT_GENERATED",
-        allowRegeneration: false,
-        errorMessage: null,
-      },
-    });
-
     return Response.json({ script: created, selectedByAI: Boolean(topicQuery) }, { status: 201 });
   } catch (error) {
     return Response.json(
